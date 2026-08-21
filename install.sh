@@ -23,15 +23,27 @@ avis() { printf '    %s!%s %s\n' "$Y" "$Z" "$1"; }
 err()  { printf '    %s✗%s %s\n' "$R" "$Z" "$1" >&2; }
 
 # ─────────────────────────────────────────────────────────────────────────
+# Esto corre en TERMUX, no adentro del proot. Sin este chequeo, invocarlo con
+# --local desde Ubuntu falla a medias: ahi no existen `pkg` ni $PREFIX.
+# Tiene que estar antes de las dos fases, no solo en el bootstrap.
+# ─────────────────────────────────────────────────────────────────────────
+if [ -z "${PREFIX:-}" ] || [ ! -x "$PREFIX/bin/pkg" ]; then
+  if [ -d /data/data/com.termux ] && [ -f /etc/os-release ]; then
+    err "Estás adentro del Ubuntu de proot-distro, no en Termux."
+    printf '      Salí con %sexit%s y volvé a correrlo desde Termux.\n' "$B" "$Z" >&2
+  else
+    err "Esto se ejecuta dentro de Termux, en Android."
+  fi
+  exit 1
+fi
+
+# ─────────────────────────────────────────────────────────────────────────
 # Fase 1: bootstrap. Cuando se corre con "curl | bash", bash lee el script
 # DESDE stdin, asi que no se puede pedir datos al usuario sin romperlo.
 # Por eso clonamos y re-ejecutamos desde archivo, con stdin en la terminal.
 # ─────────────────────────────────────────────────────────────────────────
 if [ "${1:-}" != "--local" ]; then
   paso "Preparando"
-  if [ ! -d "${PREFIX:-/no}" ] || [ ! -d /data/data/com.termux ]; then
-    err "Esto se ejecuta dentro de Termux, en Android."; exit 1
-  fi
   command -v git >/dev/null 2>&1 || { pkg install -y git >/dev/null 2>&1 || pkg install -y git; }
   command -v git >/dev/null 2>&1 || { err "No se pudo instalar git."; exit 1; }
   ok "git disponible"
