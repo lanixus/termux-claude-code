@@ -44,17 +44,28 @@ if [ "${1:-}" != "--local" ]; then
       || { err "No se pudo clonar $REPO_URL"; exit 1; }
   fi
 
-  if [ ! -e /dev/tty ]; then
-    err "Sin terminal interactiva. Corré: bash $CLONE_DIR/install.sh --local"; exit 1
+  # No alcanza con que /dev/tty exista: sin terminal de control el nodo esta
+  # pero no se puede abrir. Hay que probar la apertura de verdad.
+  if ! : </dev/tty 2>/dev/null; then
+    err "Necesito una terminal interactiva para preguntarte la contraseña."
+    printf '      Ejecutalo asi:  %sbash %s/install.sh --local%s\n' "$B" "$CLONE_DIR" "$Z" >&2
+    exit 1
   fi
   exec bash "$CLONE_DIR/install.sh" --local < /dev/tty
+  # Si exec falla no hay que seguir de largo: la fase 2 no puede correr aca.
+  err "No se pudo re-ejecutar el instalador."; exit 1
 fi
 
 # ─────────────────────────────────────────────────────────────────────────
 # Fase 2: instalacion interactiva
 # ─────────────────────────────────────────────────────────────────────────
-SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts"
-[ -d "$SCRIPTS" ] || { err "No encuentro scripts/ junto al instalador."; exit 1; }
+# Con "curl | bash" BASH_SOURCE viene vacio, de ahi el respaldo al clon.
+SELF="${BASH_SOURCE[0]:-$CLONE_DIR/install.sh}"
+SCRIPTS="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)/scripts"
+if [ ! -d "$SCRIPTS" ]; then
+  err "No encuentro scripts/ junto al instalador ($SELF)."
+  exit 1
+fi
 
 printf '\n%s  Termux · Claude Code · instalacion%s\n' "$B" "$Z"
 printf '%s  Usuario de este dispositivo: %s%s%s\n' "$D" "$Z$B" "$(whoami)" "$Z"
