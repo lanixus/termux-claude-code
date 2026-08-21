@@ -46,7 +46,7 @@ if [ "${1:-}" != "--local" ]; then
 
   # No alcanza con que /dev/tty exista: sin terminal de control el nodo esta
   # pero no se puede abrir. Hay que probar la apertura de verdad.
-  if ! : </dev/tty 2>/dev/null; then
+  if ! : 2>/dev/null </dev/tty; then
     err "Necesito una terminal interactiva para preguntarte la contraseña."
     printf '      Ejecutalo asi:  %sbash %s/install.sh --local%s\n' "$B" "$CLONE_DIR" "$Z" >&2
     exit 1
