@@ -24,7 +24,9 @@ y consulta si instalar Ubuntu. Se puede volver a correr sin romper nada.
 |---|---|
 | Usar Claude Code | Abro Termux (entra solo a Ubuntu) y escribo `claude` |
 | Entrar desde otra máquina | `ssh -p 8022 usuario@ip` — los datos los muestra el banner |
-| Volver a Termux plano | `TERMUX_PLANO=1 bash` |
+| Salir de Ubuntu sin cerrar la sesión | `exit` — caés en Termux, la sesión sigue viva |
+| Volver a entrar a Ubuntu | `ubuntu` |
+| No entrar a Ubuntu al abrir Termux | `TERMUX_PLANO=1 bash` |
 | Correr algo en Termux por SSH | Prefijo `__termux__` en el comando |
 
 ## Pendientes manuales

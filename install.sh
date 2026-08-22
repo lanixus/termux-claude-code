@@ -237,6 +237,13 @@ if [ "$CON_UBUNTU" = "1" ]; then
     "$(npm prefix -g)/bin/claude" --version' 2>/dev/null | tail -1 | grep -q "Claude Code" \
     && ok "Claude Code instalado" || avis "Claude Code no quedo verificado, revisá manualmente"
 
+  # Atajo para volver a entrar despues de salir.
+  if [ ! -x "$PREFIX/bin/ubuntu" ]; then
+    printf '#!%s/bin/sh\nexec proot-distro login ubuntu "$@"\n' "$PREFIX" > "$PREFIX/bin/ubuntu"
+    chmod 700 "$PREFIX/bin/ubuntu"
+    ok "atajo 'ubuntu' creado"
+  fi
+
   paso "Ruteo de sesiones SSH hacia Ubuntu"
   mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"
   [ -f "$HOME/.ssh/force-router.sh" ] && cp "$HOME/.ssh/force-router.sh" "$HOME/.ssh/force-router.bak"
@@ -266,12 +273,15 @@ BRC="$HOME/.bashrc"
   echo 'fi'
   echo ''
   if [ "$CON_UBUNTU" = "1" ]; then
-    echo '# Saltar a Ubuntu (ahi corre claude). INSIDE_PROOT evita recursion: adentro'
+    echo '# Entrar a Ubuntu (ahi corre claude). INSIDE_PROOT evita recursion: adentro'
     echo '# del proot el HOME es el mismo y este archivo se vuelve a leer.'
-    echo '# Para quedarte en Termux plano: TERMUX_PLANO=1 bash'
+    echo '# Para no entrar automaticamente: TERMUX_PLANO=1 bash'
     echo 'if [ -z "$INSIDE_PROOT" ] && [ -z "$TERMUX_PLANO" ] && [ -t 0 ] && [ -t 1 ] &&'
     echo '   command -v proot-distro >/dev/null 2>&1; then'
-    echo '  exec proot-distro login ubuntu'
+    echo '  # Sin exec a proposito: al salir de Ubuntu volves a Termux en vez de'
+    echo '  # que se cierre toda la sesion. Es la via de escape para mantenimiento.'
+    echo '  proot-distro login ubuntu'
+    echo '  printf "\n  Saliste de Ubuntu, estas en Termux.\n  Volver: ubuntu   .   Cerrar: exit\n\n"'
     echo 'fi'
   fi
 } > "$BRC"

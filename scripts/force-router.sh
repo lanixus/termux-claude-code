@@ -106,9 +106,13 @@ esac
 # Arrancar en el home, como hace una sesion SSH normal. El comando se pasa como
 # argumento posicional (no interpolado) para no romper el quoting.
 if [ -z "$SSH_ORIGINAL_COMMAND" ]; then
-  exec proot-distro login ubuntu -- \
+  # Sin exec a proposito: al salir de Ubuntu se cae a una shell de Termux en vez
+  # de cortar la sesion SSH. Asi siempre queda una via de escape.
+  proot-distro login ubuntu -- \
     env INSIDE_PROOT=1 HOME="$TERMUX_HOME" PATH="$UPATH" \
     bash -c 'cd "$HOME" 2>/dev/null; exec bash'
+  printf '\n  Saliste de Ubuntu, estas en Termux.\n  Volver: ubuntu   .   Cerrar: exit\n\n'
+  exec env TERMUX_PLANO=1 bash
 fi
 
 exec proot-distro login ubuntu -- \
