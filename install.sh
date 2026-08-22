@@ -1,10 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/bash
 #
-# Instalador de Claude Code en Termux (Android), desde cero.
+# Instalador de Claude Code en Termux (Android).
 #
 #   curl -fsSL https://raw.githubusercontent.com/lanixus/termux-claude-code/main/install.sh | bash
 #
-# Es idempotente: se puede volver a correr sin romper nada.
+# Si ya hay una instalacion, ofrece un menu: dejarla, actualizarla o cambiarla.
 
 set -uo pipefail
 
@@ -22,11 +22,8 @@ ok()   { printf '    %s✓%s %s\n' "$G" "$Z" "$1"; }
 avis() { printf '    %s!%s %s\n' "$Y" "$Z" "$1"; }
 err()  { printf '    %s✗%s %s\n' "$R" "$Z" "$1" >&2; }
 
-# ─────────────────────────────────────────────────────────────────────────
-# Esto corre en TERMUX, no adentro del proot. Sin este chequeo, invocarlo con
-# --local desde Ubuntu falla a medias: ahi no existen `pkg` ni $PREFIX.
-# Tiene que estar antes de las dos fases, no solo en el bootstrap.
-# ─────────────────────────────────────────────────────────────────────────
+# Esto corre en TERMUX, no adentro del proot: ahi no existen `pkg` ni $PREFIX.
+# Va antes de las dos fases, no solo en el bootstrap.
 if [ -z "${PREFIX:-}" ] || [ ! -x "$PREFIX/bin/pkg" ]; then
   if [ -d /data/data/com.termux ] && [ -f /etc/os-release ]; then
     err "Estás adentro del Ubuntu de proot-distro, no en Termux."
@@ -38,9 +35,9 @@ if [ -z "${PREFIX:-}" ] || [ ! -x "$PREFIX/bin/pkg" ]; then
 fi
 
 # ─────────────────────────────────────────────────────────────────────────
-# Fase 1: bootstrap. Cuando se corre con "curl | bash", bash lee el script
-# DESDE stdin, asi que no se puede pedir datos al usuario sin romperlo.
-# Por eso clonamos y re-ejecutamos desde archivo, con stdin en la terminal.
+# Fase 1: bootstrap. Con "curl | bash", bash lee el script DESDE stdin, asi
+# que no se puede preguntar nada sin romperlo: clonamos y re-ejecutamos desde
+# archivo, con stdin en la terminal.
 # ─────────────────────────────────────────────────────────────────────────
 if [ "${1:-}" != "--local" ]; then
   paso "Preparando"
@@ -64,151 +61,127 @@ if [ "${1:-}" != "--local" ]; then
     exit 1
   fi
   exec bash "$CLONE_DIR/install.sh" --local < /dev/tty
-  # Si exec falla no hay que seguir de largo: la fase 2 no puede correr aca.
   err "No se pudo re-ejecutar el instalador."; exit 1
 fi
 
 # ─────────────────────────────────────────────────────────────────────────
-# Fase 2: instalacion interactiva
+# Fase 2
 # ─────────────────────────────────────────────────────────────────────────
-# Con "curl | bash" BASH_SOURCE viene vacio, de ahi el respaldo al clon.
 SELF="${BASH_SOURCE[0]:-$CLONE_DIR/install.sh}"
 SCRIPTS="$(cd "$(dirname "$SELF")" 2>/dev/null && pwd)/scripts"
-if [ ! -d "$SCRIPTS" ]; then
-  err "No encuentro scripts/ junto al instalador ($SELF)."
-  exit 1
-fi
+[ -d "$SCRIPTS" ] || { err "No encuentro scripts/ junto al instalador ($SELF)."; exit 1; }
 
-printf '\n%s  Termux · Claude Code · instalacion%s\n' "$B" "$Z"
-printf '%s  Usuario de este dispositivo: %s%s%s\n' "$D" "$Z$B" "$(whoami)" "$Z"
+UBU_NUEVO="$PREFIX/var/lib/proot-distro/containers/ubuntu/rootfs"
+UBU_VIEJO="$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"
 
-# ── contraseña ──
-paso "Contraseña para SSH"
-printf '    %sSe usa para entrar por contraseña (Termius, ssh). Si preferís solo\n' "$D"
-printf '    clave publica, podés dejarla vacía y saltear este paso.%s\n' "$Z"
-PW=""
-while :; do
-  printf '    Contraseña (enter para saltear): '; read -rs PW; printf '\n'
-  [ -z "$PW" ] && { avis "sin cambios en la contraseña"; break; }
-  printf '    Repetila: '; read -rs PW2; printf '\n'
-  [ "$PW" = "$PW2" ] && break
-  err "No coinciden, probá de nuevo."
-done
-if [ -n "$PW" ]; then
-  if printf '%s\n%s\n' "$PW" "$PW" | passwd >/dev/null 2>&1; then ok "contraseña configurada"; else err "passwd fallo"; fi
-fi
-unset PW PW2
+hay_ubuntu()  { [ -d "$UBU_NUEVO" ] || [ -d "$UBU_VIEJO" ]; }
+hay_previa()  { [ -x "$PREFIX/etc/termux-motd.sh" ] || [ -f "$HOME/.ssh/force-router.sh" ]; }
+modo_actual() {
+  if grep -q 'proot-distro login ubuntu' "$HOME/.bashrc" 2>/dev/null; then echo ubuntu; else echo termux; fi
+}
 
-# ── clave publica ──
-paso "Clave publica SSH (opcional)"
-printf '    Pegá una clave publica para entrar sin contraseña, o enter para omitir.\n'
-printf '    > '; read -r PUBKEY
-if [ -n "$PUBKEY" ]; then
+# ── piezas reutilizables ──────────────────────────────────────────────────
+pedir_password() {
+  local PW PW2
+  printf '    %sEnter para dejar la actual sin cambios.%s\n' "$D" "$Z"
+  while :; do
+    printf '    Contraseña: '; read -rs PW; printf '\n'
+    [ -z "$PW" ] && { avis "sin cambios en la contraseña"; return; }
+    printf '    Repetila:   '; read -rs PW2; printf '\n'
+    [ "$PW" = "$PW2" ] && break
+    err "No coinciden, probá de nuevo."
+  done
+  printf '%s\n%s\n' "$PW" "$PW" | passwd >/dev/null 2>&1 && ok "contraseña configurada" || err "passwd falló"
+}
+
+pedir_pubkey() {
+  local K
+  printf '    Pegá una clave publica, o enter para omitir.\n    > '; read -r K
+  [ -z "$K" ] && return
   mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"
-  if grep -qxF "$PUBKEY" "$HOME/.ssh/authorized_keys" 2>/dev/null; then
+  if grep -qxF "$K" "$HOME/.ssh/authorized_keys" 2>/dev/null; then
     ok "esa clave ya estaba autorizada"
   else
-    printf '%s\n' "$PUBKEY" >> "$HOME/.ssh/authorized_keys"
+    printf '%s\n' "$K" >> "$HOME/.ssh/authorized_keys"
     chmod 600 "$HOME/.ssh/authorized_keys"; ok "clave agregada"
   fi
-fi
+}
 
-# ── que instalar ──
-paso "¿Instalar Ubuntu + Claude Code?"
-printf '    Claude Code NO corre nativo en Termux: el paquete npm no publica binario\n'
-printf '    para Android/Bionic. Se instala un Ubuntu con proot-distro (glibc real).\n'
-printf '    %sOcupa ~1 GB y tarda bastante segun tu conexion.%s\n' "$D" "$Z"
-printf '    Instalar? [S/n] '; read -r RESP
-case "${RESP:-s}" in [nN]*) CON_UBUNTU=0 ;; *) CON_UBUNTU=1 ;; esac
-
-# ── paquetes base ──
-paso "Paquetes base"
-# Reinstalar openssh estando conectado por SSH reinicia el demonio y te tira la
-# sesion: por eso solo se instala lo que falta.
-falta=""
-command -v sshd >/dev/null 2>&1 || falta="$falta openssh"
-command -v sv   >/dev/null 2>&1 || falta="$falta termux-services"
-command -v curl >/dev/null 2>&1 || falta="$falta curl"
-command -v git  >/dev/null 2>&1 || falta="$falta git"
-if [ -n "$falta" ]; then
+aplicar_base() {
+  paso "Paquetes base"
+  # Reinstalar openssh estando conectado por SSH reinicia el demonio y te tira
+  # la sesion: por eso solo se instala lo que falta.
+  local falta="" p
+  command -v sshd >/dev/null 2>&1 || falta="$falta openssh"
+  command -v sv   >/dev/null 2>&1 || falta="$falta termux-services"
+  command -v curl >/dev/null 2>&1 || falta="$falta curl"
+  command -v git  >/dev/null 2>&1 || falta="$falta git"
+  if [ -z "$falta" ]; then ok "ya estaban todos (nada que reinstalar)"; return; fi
   pkg update -y >/dev/null 2>&1 || avis "pkg update dio error, sigo"
   for p in $falta; do
-    if pkg install -y "$p" >/dev/null 2>&1; then ok "$p instalado"; else err "fallo instalando $p"; fi
+    pkg install -y "$p" >/dev/null 2>&1 && ok "$p instalado" || err "fallo instalando $p"
   done
-else
-  ok "ya estaban todos (nada que reinstalar)"
-fi
+}
 
-# ── sshd como servicio, con wake-lock ──
-paso "Servidor SSH"
-mkdir -p "$PREFIX/var/service"
-export SVDIR="$PREFIX/var/service" LOGDIR="$PREFIX/var/log"
-# setsid+nohup: si esto se lanza desde una sesion SSH que despues se cae, el
-# supervisor NO debe morir con ella (pasa con "( ... & )" a secas).
-if ! pgrep -f "[r]unsvdir" >/dev/null 2>&1; then
-  setsid nohup service-daemon start >/dev/null 2>&1 </dev/null &
-  sleep 3
-fi
-pgrep -f "[r]unsvdir" >/dev/null 2>&1 && ok "supervisor de servicios activo" || avis "no arranco el supervisor"
-
-sv-enable sshd >/dev/null 2>&1
-RUNF="$PREFIX/var/service/sshd/run"
-if [ -d "$PREFIX/var/service/sshd" ] && ! grep -q termux-wake-lock "$RUNF" 2>/dev/null; then
-  # El wake-lock evita que Android congele el CPU con la pantalla apagada
-  # y corte las sesiones SSH.
-  printf '#!%s/bin/sh\ntermux-wake-lock\nexec sshd -D -e 2>&1\n' "$PREFIX" > "$RUNF"
-  chmod 700 "$RUNF"
-  ok "wake-lock enganchado al arranque del sshd"
-fi
-
-mkdir -p "$PREFIX/etc/ssh/sshd_config.d"
-printf 'ClientAliveInterval 20\nClientAliveCountMax 15\nTCPKeepAlive yes\n' \
-  > "$PREFIX/etc/ssh/sshd_config.d/98-keepalive.conf"
-ok "keepalives (tolera los baches del wifi al dormirse)"
-
-sv up "$PREFIX/var/service/sshd" >/dev/null 2>&1
-sleep 2
-if ! sv status "$PREFIX/var/service/sshd" 2>/dev/null | grep -q '^run'; then
-  # Un sshd arrancado a mano retiene el puerto y el supervisado no puede bindear.
-  avis "habia un sshd fuera de supervision, lo reemplazo"
-  pkill -x sshd 2>/dev/null
-  sleep 3
-  sv up "$PREFIX/var/service/sshd" >/dev/null 2>&1
-  sleep 2
-fi
-termux-wake-lock 2>/dev/null
-sv status "$PREFIX/var/service/sshd" 2>/dev/null | grep -q '^run' \
-  && ok "sshd supervisado y activo en el puerto $SSH_PORT" \
-  || avis "revisá: SVDIR=\$PREFIX/var/service sv status sshd"
-
-# ── banner de inicio ──
-paso "Banner de inicio de sesion"
-install -m 700 "$SCRIPTS/motd.sh" "$PREFIX/etc/termux-motd.sh"
-touch "$HOME/.hushlogin"
-ok "instalado"
-
-# ── arranque tras reinicio ──
-paso "Arranque automatico tras reiniciar"
-mkdir -p "$HOME/.termux/boot"
-install -m 700 "$SCRIPTS/boot-start-services.sh" "$HOME/.termux/boot/start-services.sh"
-ok "script listo en ~/.termux/boot/"
-avis "requiere instalar la app Termux:Boot (misma fuente que Termux) y abrirla una vez"
-
-# ── Ubuntu + Claude Code ──
-if [ "$CON_UBUNTU" = "1" ]; then
-  paso "Instalando proot-distro + Ubuntu"
-  pkg install -y proot-distro >/dev/null 2>&1 && ok "proot-distro"
-  # Aceptar los dos layouts de proot-distro (containers/ es el nuevo).
-  if [ -d "$PREFIX/var/lib/proot-distro/containers/ubuntu/rootfs" ] ||
-     [ -d "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
-    ok "Ubuntu ya estaba instalado"
-  else
-    printf '    Descargando Ubuntu, esto tarda...\n'
-    proot-distro install ubuntu && ok "Ubuntu instalado" || { err "fallo la instalacion de Ubuntu"; CON_UBUNTU=0; }
+aplicar_sshd() {
+  paso "Servidor SSH"
+  mkdir -p "$PREFIX/var/service"
+  export SVDIR="$PREFIX/var/service" LOGDIR="$PREFIX/var/log"
+  # setsid+nohup: lanzado desde una sesion SSH que luego se cae, el supervisor
+  # NO debe morir con ella (pasa con "( ... & )" a secas).
+  if ! pgrep -f "[r]unsvdir" >/dev/null 2>&1; then
+    setsid nohup service-daemon start >/dev/null 2>&1 </dev/null &
+    sleep 3
   fi
-fi
+  pgrep -f "[r]unsvdir" >/dev/null 2>&1 && ok "supervisor de servicios activo" || avis "no arrancó el supervisor"
 
-if [ "$CON_UBUNTU" = "1" ]; then
+  sv-enable sshd >/dev/null 2>&1
+  local RUNF="$PREFIX/var/service/sshd/run"
+  if [ -d "$PREFIX/var/service/sshd" ] && ! grep -q termux-wake-lock "$RUNF" 2>/dev/null; then
+    printf '#!%s/bin/sh\ntermux-wake-lock\nexec sshd -D -e 2>&1\n' "$PREFIX" > "$RUNF"
+    chmod 700 "$RUNF"; ok "wake-lock enganchado al arranque del sshd"
+  fi
+  mkdir -p "$PREFIX/etc/ssh/sshd_config.d"
+  printf 'ClientAliveInterval 20\nClientAliveCountMax 15\nTCPKeepAlive yes\n' \
+    > "$PREFIX/etc/ssh/sshd_config.d/98-keepalive.conf"
+  ok "keepalives (tolera los baches del wifi al dormirse)"
+
+  sv up "$PREFIX/var/service/sshd" >/dev/null 2>&1; sleep 2
+  if ! sv status "$PREFIX/var/service/sshd" 2>/dev/null | grep -q '^run'; then
+    avis "había un sshd fuera de supervisión, lo reemplazo"
+    pkill -x sshd 2>/dev/null; sleep 3
+    sv up "$PREFIX/var/service/sshd" >/dev/null 2>&1; sleep 2
+  fi
+  termux-wake-lock 2>/dev/null
+  sv status "$PREFIX/var/service/sshd" 2>/dev/null | grep -q '^run' \
+    && ok "sshd supervisado y activo en el puerto $SSH_PORT" \
+    || avis "revisá: SVDIR=\$PREFIX/var/service sv status sshd"
+}
+
+aplicar_motd() {
+  paso "Banner de inicio"
+  install -m 700 "$SCRIPTS/motd.sh" "$PREFIX/etc/termux-motd.sh"
+  touch "$HOME/.hushlogin"; ok "instalado"
+}
+
+aplicar_boot() {
+  paso "Arranque tras reiniciar"
+  mkdir -p "$HOME/.termux/boot"
+  install -m 700 "$SCRIPTS/boot-start-services.sh" "$HOME/.termux/boot/start-services.sh"
+  ok "script listo en ~/.termux/boot/"
+  avis "requiere la app Termux:Boot (misma fuente que Termux) y abrirla una vez"
+}
+
+instalar_ubuntu() {
+  paso "proot-distro + Ubuntu"
+  command -v proot-distro >/dev/null 2>&1 || { pkg install -y proot-distro >/dev/null 2>&1 && ok "proot-distro"; }
+  if hay_ubuntu; then ok "Ubuntu ya estaba instalado"; return 0; fi
+  printf '    Descargando Ubuntu, esto tarda...\n'
+  proot-distro install ubuntu && { ok "Ubuntu instalado"; return 0; }
+  err "falló la instalación de Ubuntu"; return 1
+}
+
+instalar_claude() {
   paso "Node.js dentro de Ubuntu"
   # NodeSource en vez del npm de Ubuntu: ese arrastra ~35 paquetes node-* y
   # muere por falta de memoria cuando Android limita la app en segundo plano.
@@ -221,29 +194,29 @@ if [ "$CON_UBUNTU" = "1" ]; then
       curl -fsSL https://deb.nodesource.com/setup_22.x | bash - >/dev/null 2>&1
       apt-get install -y -qq nodejs >/dev/null
     fi
-    node --version' 2>/dev/null | tail -1 | grep -q '^v' && ok "node listo" || avis "revisá la instalacion de node"
+    node --version' 2>/dev/null | tail -1 | grep -q '^v' && ok "node listo" || avis "revisá node"
 
   paso "Claude Code dentro de Ubuntu"
   proot-distro login ubuntu -- bash -c '
     set -e
     npm install -g @anthropic-ai/claude-code >/dev/null 2>&1 || true
     D=$(npm root -g)/@anthropic-ai/claude-code
-    # Si npm bloquea el postinstall, el binario nativo no se coloca: correrlo a mano.
+    # Si npm bloquea el postinstall, el binario nativo no se coloca: a mano.
     if ! "$(npm prefix -g)/bin/claude" --version >/dev/null 2>&1; then
       (cd "$D" && node install.cjs) >/dev/null 2>&1 || true
     fi
     printf "export PATH=%s/bin:\$PATH\n" "$(npm prefix -g)" > /etc/profile.d/npm-global.sh
     chmod +x /etc/profile.d/npm-global.sh
     "$(npm prefix -g)/bin/claude" --version' 2>/dev/null | tail -1 | grep -q "Claude Code" \
-    && ok "Claude Code instalado" || avis "Claude Code no quedo verificado, revisá manualmente"
+    && ok "Claude Code instalado" || avis "Claude Code no quedó verificado"
 
-  # Atajo para volver a entrar despues de salir.
   if [ ! -x "$PREFIX/bin/ubuntu" ]; then
     printf '#!%s/bin/sh\nexec proot-distro login ubuntu "$@"\n' "$PREFIX" > "$PREFIX/bin/ubuntu"
-    chmod 700 "$PREFIX/bin/ubuntu"
-    ok "atajo 'ubuntu' creado"
+    chmod 700 "$PREFIX/bin/ubuntu"; ok "atajo 'ubuntu' creado"
   fi
+}
 
+aplicar_router() {
   paso "Ruteo de sesiones SSH hacia Ubuntu"
   mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"
   [ -f "$HOME/.ssh/force-router.sh" ] && cp "$HOME/.ssh/force-router.sh" "$HOME/.ssh/force-router.bak"
@@ -254,44 +227,137 @@ if [ "$CON_UBUNTU" = "1" ]; then
     ok "router activo (SFTP nativo, comandos en Ubuntu)"
   else
     rm -f "$PREFIX/etc/ssh/sshd_config.d/99-force-ubuntu.conf"
-    err "config de sshd invalida: revertí el router para no dejarte sin acceso"
+    err "config de sshd inválida: revertí el router para no dejarte sin acceso"
   fi
-fi
+}
 
-# ── bashrc ──
-paso "Shell de inicio"
-BRC="$HOME/.bashrc"
-[ -f "$BRC" ] && cp "$BRC" "$BRC.bak-$(date +%s)"
-{
-  echo 'case $- in *i*) ;; *) return ;; esac'
-  echo ''
-  echo '# Servicios primero, para que el SSH este arriba antes de cualquier salto.'
-  echo 'if [ -z "$INSIDE_PROOT" ]; then'
-  echo '  export SVDIR=$PREFIX/var/service LOGDIR=$PREFIX/var/log'
-  echo '  (service-daemon start >/dev/null 2>&1 &)'
-  echo '  [ -x $PREFIX/etc/termux-motd.sh ] && $PREFIX/etc/termux-motd.sh'
-  echo 'fi'
-  echo ''
-  if [ "$CON_UBUNTU" = "1" ]; then
-    echo '# Entrar a Ubuntu (ahi corre claude). INSIDE_PROOT evita recursion: adentro'
-    echo '# del proot el HOME es el mismo y este archivo se vuelve a leer.'
-    echo '# Para no entrar automaticamente: TERMUX_PLANO=1 bash'
-    echo 'if [ -z "$INSIDE_PROOT" ] && [ -z "$TERMUX_PLANO" ] && [ -t 0 ] && [ -t 1 ] &&'
-    echo '   command -v proot-distro >/dev/null 2>&1; then'
-    echo '  # Sin exec a proposito: al salir de Ubuntu volves a Termux en vez de'
-    echo '  # que se cierre toda la sesion. Es la via de escape para mantenimiento.'
-    echo '  proot-distro login ubuntu'
-    echo '  printf "\n  Saliste de Ubuntu, estas en Termux.\n  Volver: ubuntu   .   Cerrar: exit\n\n"'
+quitar_router() {
+  rm -f "$PREFIX/etc/ssh/sshd_config.d/99-force-ubuntu.conf"
+  sshd -t 2>/dev/null && sv restart "$PREFIX/var/service/sshd" >/dev/null 2>&1
+  ok "las sesiones SSH ahora caen en Termux plano"
+}
+
+escribir_bashrc() {   # $1 = ubuntu | termux
+  local BRC="$HOME/.bashrc"
+  [ -f "$BRC" ] && cp "$BRC" "$BRC.bak-$(date +%s)"
+  {
+    echo 'case $- in *i*) ;; *) return ;; esac'
+    echo ''
+    echo '# Servicios primero, para que el SSH esté arriba antes de cualquier salto.'
+    echo 'if [ -z "$INSIDE_PROOT" ]; then'
+    echo '  export SVDIR=$PREFIX/var/service LOGDIR=$PREFIX/var/log'
+    echo '  (service-daemon start >/dev/null 2>&1 &)'
+    echo '  [ -x $PREFIX/etc/termux-motd.sh ] && $PREFIX/etc/termux-motd.sh'
     echo 'fi'
-  fi
-} > "$BRC"
-printf '[ -f ~/.bashrc ] && . ~/.bashrc\n' > "$HOME/.bash_profile"
-ok "configurado"
+    if [ "$1" = "ubuntu" ]; then
+      echo ''
+      echo '# Entrar a Ubuntu (ahí corre claude). INSIDE_PROOT evita recursión: adentro'
+      echo '# del proot el HOME es el mismo y este archivo se vuelve a leer.'
+      echo '# Para no entrar automáticamente: TERMUX_PLANO=1 bash'
+      echo 'if [ -z "$INSIDE_PROOT" ] && [ -z "$TERMUX_PLANO" ] && [ -t 0 ] && [ -t 1 ] &&'
+      echo '   command -v proot-distro >/dev/null 2>&1; then'
+      echo '  # Sin exec a propósito: al salir de Ubuntu volvés a Termux en vez de'
+      echo '  # que se cierre toda la sesión. Es la vía de escape para mantenimiento.'
+      echo '  proot-distro login ubuntu'
+      echo '  printf "\n  Saliste de Ubuntu, estás en Termux.\n  Volver: ubuntu   ·   Cerrar: exit\n\n"'
+      echo 'fi'
+    fi
+  } > "$BRC"
+  printf '[ -f ~/.bashrc ] && . ~/.bashrc\n' > "$HOME/.bash_profile"
+}
 
-paso "Listo"
-sleep 2   # dar tiempo a que el sshd reiniciado vuelva antes de reportar su estado
-[ -x "$PREFIX/etc/termux-motd.sh" ] && "$PREFIX/etc/termux-motd.sh"
-if [ "$CON_UBUNTU" = "1" ]; then
-  printf '   %sAl abrir Termux caés en Ubuntu. Para Termux plano: %sTERMUX_PLANO=1 bash%s\n' "$D" "$Z$B" "$Z"
-  printf '   %sPara usar Claude Code: escribí %sclaude%s\n\n' "$D" "$Z$B" "$Z"
+resumen() {
+  paso "Listo"
+  sleep 2   # que el sshd reiniciado vuelva antes de reportar su estado
+  [ -x "$PREFIX/etc/termux-motd.sh" ] && "$PREFIX/etc/termux-motd.sh"
+  if [ "$(modo_actual)" = "ubuntu" ]; then
+    printf '   %sAl abrir Termux entrás a Ubuntu. Salís con %sexit%s%s y volvés con %subuntu%s\n' "$D" "$Z$B" "$Z" "$D" "$Z$B" "$Z"
+    printf '   %sPara usar Claude Code: escribí %sclaude%s\n\n' "$D" "$Z$B" "$Z"
+  else
+    printf '   %sAl abrir Termux te quedás en Termux. Entrás a Ubuntu con %subuntu%s\n\n' "$D" "$Z$B" "$Z"
+  fi
+}
+
+instalacion_completa() {
+  paso "Contraseña para SSH"
+  printf '    Se usa para entrar por contraseña (Termius, ssh).\n'
+  pedir_password
+  paso "Clave publica SSH (opcional)"
+  pedir_pubkey
+
+  paso "¿Instalar Ubuntu + Claude Code?"
+  printf '    Claude Code NO corre nativo en Termux: el paquete npm no publica binario\n'
+  printf '    para Android/Bionic. Se instala un Ubuntu con proot-distro (glibc real).\n'
+  printf '    %sOcupa ~1 GB y tarda bastante según tu conexión.%s\n' "$D" "$Z"
+  printf '    Instalar? [S/n] '; read -r RESP
+  local CON_UBUNTU=1
+  case "${RESP:-s}" in [nN]*) CON_UBUNTU=0 ;; esac
+
+  aplicar_base; aplicar_sshd; aplicar_motd; aplicar_boot
+  if [ "$CON_UBUNTU" = "1" ] && instalar_ubuntu; then
+    instalar_claude; aplicar_router; escribir_bashrc ubuntu
+  else
+    escribir_bashrc termux
+  fi
+  resumen
+}
+
+menu_cambiar() {
+  while :; do
+    local M; M=$(modo_actual)
+    paso "Cambiar configuración"
+    printf '    1) Al abrir Termux: %s\n' "$([ "$M" = ubuntu ] && echo "entrar a Ubuntu  ${D}(cambiar a: quedarme en Termux)${Z}" || echo "quedarme en Termux  ${D}(cambiar a: entrar a Ubuntu)${Z}")"
+    printf '    2) Sesiones SSH: %s\n' "$([ -f "$PREFIX/etc/ssh/sshd_config.d/99-force-ubuntu.conf" ] && echo "van a Ubuntu  ${D}(cambiar a: Termux plano)${Z}" || echo "van a Termux  ${D}(cambiar a: Ubuntu)${Z}")"
+    printf '    3) Cambiar la contraseña SSH\n'
+    printf '    4) Agregar una clave pública\n'
+    printf '    5) Volver\n'
+    printf '    > '; read -r OP
+    case "$OP" in
+      1) if [ "$M" = ubuntu ]; then escribir_bashrc termux; ok "al abrir Termux te quedás en Termux"
+         else
+           if hay_ubuntu; then escribir_bashrc ubuntu; ok "al abrir Termux entrás a Ubuntu"
+           else err "no hay Ubuntu instalado"; fi
+         fi ;;
+      2) if [ -f "$PREFIX/etc/ssh/sshd_config.d/99-force-ubuntu.conf" ]; then quitar_router
+         else
+           if hay_ubuntu; then aplicar_router; else err "no hay Ubuntu instalado"; fi
+         fi ;;
+      3) paso "Contraseña para SSH"; pedir_password ;;
+      4) paso "Clave publica"; pedir_pubkey ;;
+      5) return ;;
+      *) avis "opción inválida" ;;
+    esac
+  done
+}
+
+# ── flujo principal ───────────────────────────────────────────────────────
+printf '\n%s  Termux · Claude Code%s\n' "$B" "$Z"
+printf '%s  Usuario: %s%s%s\n' "$D" "$Z$B" "$(whoami)" "$Z"
+
+if ! hay_previa; then
+  instalacion_completa
+  exit 0
 fi
+
+paso "Ya hay una instalación"
+printf '    %sUbuntu: %s   ·   Al abrir Termux: %s%s\n' "$D" \
+  "$(hay_ubuntu && echo instalado || echo 'no instalado')" \
+  "$([ "$(modo_actual)" = ubuntu ] && echo 'entra a Ubuntu' || echo 'queda en Termux')" "$Z"
+printf '\n    1) Dejar todo como está\n'
+printf '    2) Actualizar   %s(reinstala scripts y reaplica la configuración)%s\n' "$D" "$Z"
+printf '    3) Cambiar configuración\n'
+printf '    > '; read -r OP
+
+case "$OP" in
+  2)
+    aplicar_base; aplicar_sshd; aplicar_motd; aplicar_boot
+    if hay_ubuntu; then
+      instalar_claude; aplicar_router; escribir_bashrc "$(modo_actual)"
+    else
+      escribir_bashrc termux
+    fi
+    resumen
+    ;;
+  3) menu_cambiar; resumen ;;
+  *) printf '\n    No toqué nada.\n\n' ;;
+esac

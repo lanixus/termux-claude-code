@@ -9,7 +9,22 @@ curl -fsSL https://raw.githubusercontent.com/lanixus/termux-claude-code/main/ins
 ```
 
 Interactivo: pide la contraseña que quieras para SSH, acepta una clave pública opcional
-y consulta si instalar Ubuntu. Se puede volver a correr sin romper nada.
+y consulta si instalar Ubuntu.
+
+**Si ya hay una instalación**, detecta el estado y ofrece un menú en vez de reinstalar:
+
+```
+==> Ya hay una instalación
+    Ubuntu: instalado   ·   Al abrir Termux: entra a Ubuntu
+
+    1) Dejar todo como está
+    2) Actualizar   (reinstala scripts y reaplica la configuración)
+    3) Cambiar configuración
+```
+
+Desde "Cambiar configuración" podés alternar si al abrir Termux entrás a Ubuntu o te
+quedás en Termux, si las sesiones SSH van a Ubuntu o a Termux plano, y cambiar la
+contraseña o agregar una clave pública.
 
 ## Qué deja andando
 
